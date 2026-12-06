@@ -15,6 +15,7 @@ import json
 import csv
 import io
 import re
+import random
 import subprocess
 import imageio_ffmpeg
 
@@ -173,6 +174,68 @@ def increment_session_count(subject_id: str) -> int:
     ref = db.collection("subjects").document(subject_id)
     ref.update({"session_count": firestore.Increment(1)})
     return ref.get().to_dict().get("session_count", 0)
+
+
+# ══════════════════════════════════════════
+# שלב 14 (תוכנית העבודה — אבטחה ופרטיות): שיבוץ תמונות-גירוי פר-נבדק
+# ══════════════════════════════════════════
+# לכל אחד מ-8 תחומי החיים (ראו DOMAIN_IDS למטה — חייב להישאר זהה בדיוק לרשימת
+# ה-DOMAINS ב-TestPage.js בפרונט, כולל סדר האותיות של כל id) יש כעת 6 תמונות
+# גירוי, לא 2: domain_1 עד domain_3 ("קבוצה א'" — שלוש גרסאות-סגנון דומות
+# אחת לשנייה) ו-domain_4 עד domain_6 ("קבוצה ב'" — שלוש גרסאות נוספות). לפי
+# בקשת ניקו:
+#   1. בכל אחד משלושת הסשנים של נבדק נתון, בכל תחום, הוא נחשף לתמונה אחת
+#      מקבוצה א' ותמונה אחת מקבוצה ב' — לעולם לא שתיים מאותה קבוצה.
+#   2. לאורך שלושת הסשנים, כל 6 התמונות מוצגות — פעם אחת כל אחת, בלי חזרות.
+#   3. השיבוץ הזה חייב להיות אקראי אמיתי (לא מחושב-מחדש/pseudo-random לפי
+#      ה-uid), ולהישאר עקבי בין הסשנים של אותו נבדק — ולכן הוא נוצר פעם אחת
+#      (בפעם הראשונה שהוא נדרש) ונשמר על מסמך הנבדק עצמו, לא מחושב-מחדש בכל
+#      קריאה.
+# (איזו מהתמונות בזוג מוצגת ראשונה בתוך השלב עצמו — "תמונה 1" מול "תמונה 2"
+# — מוגרלת בנפרד, טרייה בכל סשן, בצד הפרונט (TestPage.js): זה לא משפיע על
+# זהות התמונות שמוצגות, רק על הסדר שלהן, ולכן אין צורך לשמור את זה כאן.)
+#
+# שדה חדש ב-subjects/{uid}:
+#   image_assignment: dict  — {domain_id: {"group_a_order": [int,int,int],
+#                                           "group_b_order": [int,int,int]}}
+#   כאשר group_a_order[i]/group_b_order[i] הם מספרי התמונות (1-3 / 4-6
+#   בהתאמה) שיוצגו לנבדק הזה בסשן מספר i (0-indexed, תואם session_count
+#   כפי שהוא לפני הסשן הנוכחי — ראו GET /auth/me).
+DOMAIN_IDS = ["art", "sport", "nature", "tech", "care", "culture", "knowledge", "spirituality"]
+
+
+def _generate_image_assignment() -> dict:
+    """בונה שיבוץ אקראי אמיתי אחד — שתי הגרלות (קבוצה א', קבוצה ב') לכל תחום."""
+    assignment = {}
+    for domain_id in DOMAIN_IDS:
+        group_a = [1, 2, 3]
+        group_b = [4, 5, 6]
+        random.shuffle(group_a)
+        random.shuffle(group_b)
+        assignment[domain_id] = {"group_a_order": group_a, "group_b_order": group_b}
+    return assignment
+
+
+def get_or_create_image_assignment(subject_id: str) -> dict:
+    """
+    נקרא מ-GET /auth/me. אם לנבדק כבר יש שיבוץ שמור — מחזיר אותו כמו שהוא
+    (בלי ליצור מחדש, כדי לא "לשבור" שיבוץ שכבר התחיל להיחשף אליו בסשן קודם).
+    אם אין (נבדק חדש, או נבדק ישן מלפני השינוי הזה) — מגריל שיבוץ חדש, שומר
+    אותו על מסמך הנבדק, ומחזיר אותו.
+
+    הערה: אין כאן נעילה/טרנזקציה מול קריאה כפולה בו-זמנית בדיוק (אותו נבדק
+    שמתחבר משני מכשירים באותה שנייה ממש, לפני שהשיבוץ הראשון נשמר) — זה
+    תרחיש נדיר מאוד בהקשר הזה, ולא נשמר אחריו כרגע.
+    """
+    db = get_db()
+    ref = db.collection("subjects").document(subject_id)
+    subject = ref.get().to_dict() or {}
+    existing = subject.get("image_assignment")
+    if existing:
+        return existing
+    assignment = _generate_image_assignment()
+    ref.update({"image_assignment": assignment})
+    return assignment
 
 
 # ══════════════════════════════════════════
