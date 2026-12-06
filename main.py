@@ -34,7 +34,7 @@ from services.firebase_service import (
     save_full_session_results, upload_session_video, upload_session_timeline,
     generate_signed_video_url, generate_signed_timeline_url,
     update_login_credentials, complete_subject_profile, increment_session_count,
-    save_consent,
+    save_consent, get_or_create_image_assignment,
 )
 
 # שלב 1 (תוכנית העבודה — אבטחה ופרטיות): אימות נבדקים אמיתי דרך Firebase
@@ -224,6 +224,10 @@ def auth_me(decoded=Depends(verify_subject_token)):
     subject = get_subject(uid)
     if not subject:
         raise HTTPException(404, "Subject not found")
+    # שלב 14: שיבוץ תמונות-הגירוי הקבוע של הנבדק הזה (ראו
+    # firebase_service.get_or_create_image_assignment) — נוצר פעם אחת
+    # (בפעם הראשונה שהוא נדרש) ונשאר קבוע לאורך כל שלושת הסשנים שלו.
+    image_assignment = get_or_create_image_assignment(uid)
     return {
         "uid": uid,
         "login_username":    subject.get("login_username"),
@@ -232,6 +236,7 @@ def auth_me(decoded=Depends(verify_subject_token)):
         "session_count":     subject.get("session_count", 0),
         "name":              subject.get("name"),
         "gender":            subject.get("gender"),
+        "image_assignment":  image_assignment,
     }
 
 
